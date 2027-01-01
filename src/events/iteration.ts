@@ -59,3 +59,7 @@ export class IterationHistory {
 }
 
 export const iterations = new WeakMap<Map<unknown, number>, IterationHistory>();
+
+// Lazily count keys whose net delta is nonzero. Only actions that actually
+// check iteration dependencies need this extra bookkeeping.
+export const changedKeyCounts = new WeakMap<Map<unknown, number>, number>();

@@ -1,16 +1,13 @@
 // deno-lint-ignore-file no-explicit-any
 import { Listener, singleWrite, Subscriptions } from "./subscriptions.js";
 import { checkChanges, keysChanged } from "./should-recompute.js";
-import { IterationHistory, iterations } from "./iteration.js";
+import { changedKeyCounts, IterationHistory, iterations } from "./iteration.js";
 import { ReadLog, WriteEvent, WriteLog } from "./types.js";
 
 class WriteEmitter {
   private writeLogs: (WriteLog | undefined)[] = [];
   private ignoreCounter = 0;
   private listeners = new Subscriptions();
-  // Cache negative iteration checks only while evaluating pending writes.
-  // Public write logs remain mutable and are always checked from scratch.
-  private stableKeys = new WeakSet<Map<unknown, number>>();
 
   action<T extends (...args: any[]) => any>(fn: T): T {
     const { writeLogs, listeners } = this;
@@ -44,8 +41,7 @@ class WriteEmitter {
   hasPendingChanges(reads: ReadLog) {
     // The outer log includes writes from every nested action.
     const pending = this.writeLogs[0];
-    return !!pending &&
-      checkChanges(pending, reads, keysChanged, this.stableKeys);
+    return !!pending && checkChanges(pending, reads);
   }
 
   recordKeyRead(target: object, reads: { keys?: boolean }) {
@@ -54,8 +50,7 @@ class WriteEmitter {
       if (!writes) continue;
       let history = iterations.get(writes);
       if (!history) iterations.set(writes, history = new IterationHistory());
-      const changed = !!reads.keys &&
-        keysChanged(writes, reads, this.stableKeys);
+      const changed = !!reads.keys && keysChanged(writes, reads);
       history.read(reads, changed);
     }
     reads.keys = true;
@@ -101,9 +96,15 @@ class WriteEmitter {
         const writeLog = this.writeLogs[i] ??= new Map();
         let writeMap = writeLog.get(me.target);
         if (!writeMap) writeLog.set(me.target, writeMap = new Map());
-        writeMap.set(me.prop, me.value + (writeMap.get(me.prop) ?? 0));
+        const previous = writeMap.get(me.prop) ?? 0;
+        const next = previous + me.value;
+        writeMap.set(me.prop, next);
         if (me.value) {
-          this.stableKeys.delete(writeMap);
+          const count = changedKeyCounts.get(writeMap);
+          if (count !== undefined) {
+            if (previous === 0) changedKeyCounts.set(writeMap, count + 1);
+            else if (next === 0) changedKeyCounts.set(writeMap, count - 1);
+          }
           iterations.get(writeMap)?.change(me.prop, me.value);
         }
       }

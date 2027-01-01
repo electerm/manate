@@ -329,6 +329,33 @@ test("cold computed size tracks each insertion during a long action", () => {
   set.clear();
 });
 
+test("a warm size cache survives canceled keys and detects outstanding changes", () => {
+  const set = manage(new Set([-1]));
+  const read = vi.fn(() => set.size);
+  const size = computed(read).bind(set);
+  size();
+  runInAction(() => {
+    for (let i = 0; i < 5000; i++) {
+      set.add(i);
+      set.delete(i);
+      size();
+    }
+    expect(read).toHaveBeenCalledOnce();
+    set.delete(-1);
+    expect(size()).toBe(0);
+    set.add(1);
+    set.add(2);
+    set.delete(2);
+    expect(size()).toBe(1);
+    set.delete(1);
+    expect(size()).toBe(0);
+    set.add(-1);
+    expect(size()).toBe(1);
+  });
+  expect(read).toHaveBeenCalledTimes(4);
+  set.clear();
+});
+
 test("a structural write invalidates a cached size check after value-only updates", () => {
   const map = manage(new Map([[1, true]]));
   const size = computed(() => map.size).bind(map);

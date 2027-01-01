@@ -95,6 +95,22 @@ function* workloads({ autoRun, computed, manage, run, runInAction }) {
   }];
   counters.delete(0);
 
+  const ids = manage(new Set());
+  const size = computed(() => ids.size).bind(ids);
+  size();
+  yield ["1000 canceled key changes", () => {
+    let total = 0;
+    runInAction(() => {
+      for (let i = 0; i < 1000; i++) {
+        ids.add(i);
+        ids.delete(i);
+        total += size();
+      }
+    });
+    assert.equal(total, 0);
+  }];
+  ids.add(0);
+
   yield ["iterate 1000 map values", () => {
     let sum = 0;
     for (const row of bookmarks.values()) sum += row.id;

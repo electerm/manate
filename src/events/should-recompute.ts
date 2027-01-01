@@ -1,4 +1,4 @@
-import { iterations } from "./iteration.js";
+import { changedKeyCounts, iterations } from "./iteration.js";
 import { ReadLog, WriteLog } from "./types.js";
 
 type Deltas = Map<unknown, number>;
@@ -10,17 +10,18 @@ function netKeysChanged(writes: Deltas) {
   return false;
 }
 
-export function keysChanged(
-  writes: Deltas,
-  reads: object,
-  stableKeys?: WeakSet<Deltas>,
-) {
+export function keysChanged(writes: Deltas, reads: object) {
   const changed = iterations.get(writes)?.changedSinceRead(reads);
   if (changed !== undefined) return changed;
-  if (stableKeys?.has(writes)) return false;
-  if (netKeysChanged(writes)) return true;
-  stableKeys?.add(writes);
-  return false;
+  let count = changedKeyCounts.get(writes);
+  if (count === undefined) {
+    count = 0;
+    for (const delta of writes.values()) {
+      if (delta !== 0) count++;
+    }
+    changedKeyCounts.set(writes, count);
+  }
+  return count > 0;
 }
 
 const getValue = (target: object, prop: PropertyKey) =>
@@ -37,7 +38,6 @@ export const checkChanges = (
   writeLog: WriteLog,
   readLog: ReadLog,
   checkKeys: typeof keysChanged = keysChanged,
-  stableKeys?: WeakSet<Deltas>,
 ): boolean => {
   const targets = writeLog.size <= readLog.size ? writeLog : readLog;
   for (const target of targets.keys()) {
@@ -45,7 +45,7 @@ export const checkChanges = (
     const writes = writeLog.get(target);
     if (!reads || !writes) continue;
 
-    if (reads.keys && checkKeys(writes, reads, stableKeys)) return true;
+    if (reads.keys && checkKeys(writes, reads)) return true;
     const { get, has } = reads;
     if ((get?.size ?? 0) + (has?.size ?? 0) < writes.size) {
       if (get) {
