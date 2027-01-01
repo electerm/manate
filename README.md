@@ -18,33 +18,21 @@ handle state with ease across both frontend and backend.
 
 Start using manate and manage your state effortlessly!
 
-## Version 2.x
+## Upgrading to 3.0
 
-This is the branch for version 2.x. It is a complete rewrite of
-[1.x](https://github.com/tylerlong/manate/tree/1.x).
+If you use upstream Manate 2.x, replace `manate` with `@electerm/manate` in
+your dependencies and imports, including `/react` and `/react/class-components`.
+The store and React APIs keep their existing call signatures.
 
-### Breaking changes
+Check code that depends on notification timing or cached values.
 
-Compared to version 1.x, the most important breaking change is the `autoRun`
-function.
-
-```ts
-import { autoRun, manage } from "@electerm/manate";
-
-const store = manage({ a: 1 });
-
-// version 2.x
-autoRun(() => {
-  console.log(store.a);
-});
-
-// version 1.x
-autoRun(store, () => {
-  console.log(store.a);
-});
-```
-
-So you no longer need to pass the managed state as the first argument.
+- Clearing a nonempty managed Map or Set now sends one batched notification
+  after the collection is empty. A `writeEmitter.on` listener can inspect the
+  write log for all removed keys. Previously it ran once per key before the
+  collection was cleared.
+- A cached `computed` value now reflects synchronous writes made earlier in
+  the same action. Observers still receive notifications when the outer
+  action finishes.
 
 ## Installation
 

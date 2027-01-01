@@ -1,6 +1,6 @@
 {
   "name": "@electerm/manate",
-  "version": "2.0.3",
+  "version": "3.0.0",
   "description": "Electerm's fork of Manate for reactive state management in JavaScript and React",
   "repository": {
     "type": "git",
