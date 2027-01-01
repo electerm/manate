@@ -1,6 +1,6 @@
 // deno-lint-ignore-file no-explicit-any
 import { Listener, singleWrite, Subscriptions } from "./subscriptions.js";
-import { checkChanges, keysChanged } from "./should-recompute.js";
+import { keysChanged } from "./should-recompute.js";
 import { changedKeyCounts, IterationHistory, iterations } from "./iteration.js";
 import { ReadLog, WriteEvent, WriteLog } from "./types.js";
 
@@ -38,10 +38,9 @@ class WriteEmitter {
     }
   }
 
-  hasPendingChanges(reads: ReadLog) {
+  get pendingWrites() {
     // The outer log includes writes from every nested action.
-    const pending = this.writeLogs[0];
-    return !!pending && checkChanges(pending, reads);
+    return this.writeLogs[0];
   }
 
   recordKeyRead(target: object, reads: { keys?: boolean }) {
@@ -73,7 +72,7 @@ class WriteEmitter {
     this.listeners.on(listener, reads);
   }
 
-  onInvalidate(listener: () => void, reads: ReadLog) {
+  onInvalidate(listener: Listener, reads: ReadLog) {
     this.listeners.on(listener, reads, "invalidate");
   }
 

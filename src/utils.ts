@@ -1,6 +1,6 @@
 // deno-lint-ignore-file no-explicit-any
 import readEmitter, { capture } from "./events/read-emitter.js";
-import { shouldRecompute } from "./events/should-recompute.js";
+import { checkChanges, shouldRecompute } from "./events/should-recompute.js";
 import { ReadLog, WriteLog } from "./events/types.js";
 import writeEmitter, { ignore } from "./events/write-emitter.js";
 import { Wrapper } from "./wrappers.js";
@@ -39,24 +39,48 @@ export const autoRun = <T>(fn: () => T, wrapper?: Wrapper) => {
 };
 
 export const computed = <T extends () => any>(fn: T): T => {
-  const cache = new WeakMap<object, { value: ReturnType<T>; reads: ReadLog }>();
+  type Entry = { value: ReturnType<T>; reads: ReadLog };
+  const cache = new WeakMap<object, Entry>();
+  const batches = new WeakMap<WriteLog, WeakMap<object, Entry>>();
+  const evaluate = (receiver: object): Entry => {
+    const [value, reads] = capture(() => fn.apply(receiver));
+    return { value, reads };
+  };
   return function (this: object) {
-    const cached = cache.get(this);
+    let cached = cache.get(this);
     if (cached) {
-      // Notifications wait for the outer action. Read its intermediate state
-      // without replacing the cache in case the action restores the old value.
-      if (writeEmitter.hasPendingChanges(cached.reads)) return fn.apply(this);
+      // Keep the original entry for a rollback. Nested actions share a
+      // second entry for as long as its own dependencies remain current.
+      const log = writeEmitter.pendingWrites;
+      if (log && checkChanges(log, cached.reads)) {
+        let batch = batches.get(log);
+        if (!batch) batches.set(log, batch = new WeakMap());
+        const current = batch.get(this);
+        if (!current || checkChanges(log, current.reads)) {
+          const result = evaluate(this);
+          batch.set(this, result);
+          return result.value;
+        }
+        cached = current;
+      }
       readEmitter.replay(cached.reads);
       return cached.value;
     }
-    const [r, reads] = capture(() => fn.apply(this));
-    cache.set(this, { value: r, reads });
-    if (!reads.size) return r;
-    const listener = () => {
+    const entry = evaluate(this);
+    cache.set(this, entry);
+    if (!entry.reads.size) return entry.value;
+    const listener = (log: WriteLog) => {
+      const current = batches.get(log)?.get(this);
+      if (current && !checkChanges(log, current.reads)) {
+        cache.set(this, current);
+        if (current.reads.size) writeEmitter.update(listener, current.reads);
+        else writeEmitter.off(listener);
+        return;
+      }
       writeEmitter.off(listener);
       cache.delete(this);
     };
-    writeEmitter.onInvalidate(listener, reads);
-    return r;
+    writeEmitter.onInvalidate(listener, entry.reads);
+    return entry.value;
   } as unknown as T;
 };

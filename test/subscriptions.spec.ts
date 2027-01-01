@@ -372,6 +372,41 @@ test("a structural write invalidates a cached size check after value-only update
   map.clear();
 });
 
+test("computed references survive nested actions, branch changes and restoration", () => {
+  const store = manage({ first: true, a: 1, b: 2 });
+  const compute = vi.fn(() => ({ value: store.first ? store.a : store.b }));
+  const get = computed(compute).bind(store);
+  const initial = get();
+  const runner = autoRun(() => get() === get());
+  runInAction(() => {
+    store.first = false;
+    runner.start();
+    expect(runner.r).toBe(true);
+    const second = get();
+    expect(second.value).toBe(2);
+    runInAction(() => {
+      store.a++;
+      expect(get()).toBe(second);
+      store.a--;
+    });
+    expect(compute).toHaveBeenCalledTimes(2);
+    store.first = true;
+    expect(get()).toBe(initial);
+  });
+  expect(get()).toBe(initial);
+  runner.stop();
+  const [committed] = runInAction(() => {
+    store.first = false;
+    return get();
+  });
+  expect(get()).toBe(committed);
+  store.a++;
+  expect(get()).toBe(committed);
+  store.b++;
+  expect(get().value).toBe(3);
+  store.b++;
+});
+
 test("computed values drop old dependencies when invalidated", () => {
   const store = manage({ first: true, a: 0, b: 10 });
   const compute = vi.fn(() => store.first ? store.a : store.b);
