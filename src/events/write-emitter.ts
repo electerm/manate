@@ -1,12 +1,15 @@
 // deno-lint-ignore-file no-explicit-any
 import { Listener, singleWrite, Subscriptions } from "./subscriptions.js";
-import { keyBaselines, shouldRecompute } from "./should-recompute.js";
+import { checkChanges, keyJournals } from "./should-recompute.js";
 import { ReadLog, WriteEvent, WriteLog } from "./types.js";
 
 class WriteEmitter {
   private writeLogs: (WriteLog | undefined)[] = [];
   private ignoreCounter = 0;
   private listeners = new Subscriptions();
+  // Cache negative iteration checks only while evaluating pending writes.
+  // Public write logs remain mutable and are always checked from scratch.
+  private stableKeys = new WeakSet<Map<unknown, number>>();
 
   action<T extends (...args: any[]) => any>(fn: T): T {
     const { writeLogs, listeners } = this;
@@ -40,16 +43,19 @@ class WriteEmitter {
   hasPendingChanges(reads: ReadLog) {
     // The outer log includes writes from every nested action.
     const pending = this.writeLogs[0];
-    return !!pending && shouldRecompute(pending, reads);
+    return !!pending && checkChanges(pending, reads, this.stableKeys);
   }
 
   recordKeyRead(target: object, reads: object) {
     for (const log of this.writeLogs) {
       const writes = log?.get(target);
       if (!writes) continue;
-      let baselines = keyBaselines.get(writes);
-      if (!baselines) keyBaselines.set(writes, baselines = new WeakMap());
-      baselines.set(reads, new Map(writes));
+      let journal = keyJournals.get(writes);
+      if (!journal) {
+        journal = { positions: new WeakMap(), changes: [] };
+        keyJournals.set(writes, journal);
+      }
+      journal.positions.set(reads, journal.changes.length);
     }
   }
 
@@ -94,6 +100,10 @@ class WriteEmitter {
         let writeMap = writeLog.get(me.target);
         if (!writeMap) writeLog.set(me.target, writeMap = new Map());
         writeMap.set(me.prop, me.value + (writeMap.get(me.prop) ?? 0));
+        if (me.value) {
+          this.stableKeys.delete(writeMap);
+          keyJournals.get(writeMap)?.changes.push([me.prop, me.value]);
+        }
       }
     }
   }

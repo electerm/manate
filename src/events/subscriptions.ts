@@ -1,4 +1,4 @@
-import { keyBaselines, shouldRecompute } from "./should-recompute.js";
+import { keyJournals, shouldRecompute } from "./should-recompute.js";
 import { ReadLog, WriteEvent, WriteLog } from "./types.js";
 
 export type Listener = (log: WriteLog) => void;
@@ -151,7 +151,8 @@ export class Subscriptions {
         if (delta !== 0) structural = true;
       }
       // A key added and then deleted can still affect a mid-action reader.
-      const iterators = (structural || keyBaselines.has(writes)) &&
+      const iterators =
+        (structural || keyJournals.get(writes)?.changes.length) &&
         buckets.get(keys);
       if (iterators) {
         for (const sub of iterators) pending.add(sub);

@@ -238,6 +238,42 @@ test("iteration tracks changes since a mid-action read, including restored keys"
   set.add(1);
 });
 
+test.each(["Map", "Set"])(
+  "%s.clear invalidates cached size and membership once",
+  (kind) => {
+    const collection = kind === "Map"
+      ? manage(new Map([[1, 1], [2, 2]]))
+      : manage(new Set([1, 2]));
+    const size = computed(() => collection.size).bind(collection);
+    const read = vi.fn(() => [size(), collection.has(1)]);
+    const runner = autoRun(read);
+    runner.start();
+    expect(runner.r).toEqual([2, true]);
+    collection.clear();
+    collection.clear();
+    runner.stop();
+    expect(size()).toBe(0);
+    expect(runner.r).toEqual([0, false]);
+    expect(read).toHaveBeenCalledTimes(2);
+  },
+);
+
+test("a structural write invalidates a cached size check after value-only updates", () => {
+  const map = manage(new Map([[1, true]]));
+  const size = computed(() => map.size).bind(map);
+  expect(size()).toBe(1);
+  runInAction(() => {
+    map.set(1, false);
+    expect(size()).toBe(1);
+    expect(size()).toBe(1);
+    map.set(2, true);
+    expect(size()).toBe(2);
+    map.delete(2);
+    expect(size()).toBe(1);
+  });
+  map.clear();
+});
+
 test("computed values drop old dependencies when invalidated", () => {
   const store = manage({ first: true, a: 0, b: 10 });
   const compute = vi.fn(() => store.first ? store.a : store.b);

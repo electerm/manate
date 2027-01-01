@@ -4,7 +4,7 @@ const { performance } = require("node:perf_hooks");
 
 // Each build has its own proxies and listeners. Yield only the operation to
 // time, then check the results and unsubscribe before starting the next case.
-function* workloads({ autoRun, manage, run, runInAction }) {
+function* workloads({ autoRun, computed, manage, run, runInAction }) {
   function* observe(name, size, read, write, affected = 1) {
     let calls = 0;
     let writes = 0;
@@ -74,6 +74,27 @@ function* workloads({ autoRun, manage, run, runInAction }) {
   ];
 
   const bookmarks = manage(new Map(rows.map((row) => [row.id, row])));
+  const counters = manage(new Map(rows.map((row) => [row.id, 0])));
+  const cachedSize = computed(() => counters.size).bind(counters);
+  cachedSize();
+  const average = autoRun(() => {
+    let total = 0;
+    for (let i = 0; i < 1000; i++) total += counters.get(i) / counters.size;
+    return total;
+  });
+  yield ["1000 writes then size reads", () => {
+    runInAction(() => {
+      for (let i = 0; i < 1000; i++) counters.set(i, i);
+      average.start();
+      let total = 0;
+      for (let i = 0; i < 1000; i++) total += cachedSize();
+      assert.equal(total, 1000000);
+    });
+    average.stop();
+    assert.ok(Math.abs(average.r - 499.5) < 1e-8);
+  }];
+  counters.delete(0);
+
   yield ["iterate 1000 map values", () => {
     let sum = 0;
     for (const row of bookmarks.values()) sum += row.id;

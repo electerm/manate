@@ -1,9 +1,38 @@
 import { ReadLog, WriteLog } from "./types.js";
 
-// Only an iteration read made after writes in the same action needs a
-// baseline. Keep it scoped to that write map, outside the public log shape.
+// Mid-action iteration needs the changes since that read. Record positions
+// instead of copying all previous writes on every size or keys access.
 type Deltas = Map<unknown, number>;
-export const keyBaselines = new WeakMap<Deltas, WeakMap<object, Deltas>>();
+export const keyJournals = new WeakMap<Deltas, {
+  positions: WeakMap<object, number>;
+  changes: [unknown, number][];
+}>();
+
+function keysChanged(
+  writes: Deltas,
+  reads: object,
+  stableKeys?: WeakSet<Deltas>,
+) {
+  const journal = keyJournals.get(writes);
+  const start = journal?.positions.get(reads);
+  if (!journal || start === undefined) {
+    if (stableKeys?.has(writes)) return false;
+    for (const delta of writes.values()) {
+      if (delta !== 0) return true;
+    }
+    stableKeys?.add(writes);
+    return false;
+  }
+  if (start === journal.changes.length) return false;
+  const net: Deltas = new Map();
+  for (let i = start; i < journal.changes.length; i++) {
+    const [key, delta] = journal.changes[i];
+    const value = (net.get(key) ?? 0) + delta;
+    if (value) net.set(key, value);
+    else net.delete(key);
+  }
+  return net.size > 0;
+}
 
 const getValue = (target: object, prop: PropertyKey) =>
   target instanceof Map ? target.get(prop) : Reflect.get(target, prop);
@@ -15,9 +44,10 @@ const hasValue = (target: object, prop: PropertyKey) =>
 
 // A small selector may be compared with a large import, or a single write
 // with an entire serialized store. Walk the smaller side at both levels.
-export const shouldRecompute = (
+export const checkChanges = (
   writeLog: WriteLog,
   readLog: ReadLog,
+  stableKeys?: WeakSet<Deltas>,
 ): boolean => {
   const targets = writeLog.size <= readLog.size ? writeLog : readLog;
   for (const target of targets.keys()) {
@@ -25,12 +55,7 @@ export const shouldRecompute = (
     const writes = writeLog.get(target);
     if (!reads || !writes) continue;
 
-    if (reads.keys) {
-      const baseline = keyBaselines.get(writes)?.get(reads);
-      for (const [key, delta] of writes) {
-        if (delta !== (baseline?.get(key) ?? 0)) return true;
-      }
-    }
+    if (reads.keys && keysChanged(writes, reads, stableKeys)) return true;
     const { get, has } = reads;
     if ((get?.size ?? 0) + (has?.size ?? 0) < writes.size) {
       if (get) {
@@ -56,3 +81,6 @@ export const shouldRecompute = (
   }
   return false;
 };
+
+export const shouldRecompute = (writeLog: WriteLog, readLog: ReadLog) =>
+  checkChanges(writeLog, readLog);
