@@ -1,0 +1,93 @@
+name: Test and publish to npm
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: corepack yarn install --frozen-lockfile --non-interactive
+      - run: npm test -- --pool=threads
+      - run: npm run build
+      - run: npm pack
+      - name: Load the packed CommonJS and ES module exports
+        run: |
+          mkdir smoke
+          echo '{"private":true}' > smoke/package.json
+          npm install --prefix ./smoke --offline --ignore-scripts --no-audit --no-fund ./*.tgz
+          cd smoke
+          node --input-type=module <<'NODE'
+          import { createRequire } from 'node:module'
+          import assert from 'node:assert/strict'
+          const require = createRequire(import.meta.url)
+          for (const [path, key] of [['', 'manage'], ['/react', 'auto'], ['/react/class-components', 'Component']]) {
+            const name = '@electerm/manate' + path
+            assert.equal(typeof require(name)[key], 'function')
+            assert.equal(typeof (await import(name))[key], 'function')
+          }
+          NODE
+
+      - name: Check the published versions
+        id: version
+        if: >-
+          github.repository == 'electerm/manate' &&
+          github.ref == 'refs/heads/main' &&
+          github.event_name != 'pull_request' &&
+          !contains(github.event.head_commit.message, '[skip npm]')
+        run: |
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process')
+          const { appendFileSync } = require('node:fs')
+          const { name, version } = require('./package.json')
+          if (name !== '@electerm/manate') throw new Error('Unexpected package name')
+          // Fail the job on a registry error instead of assuming a new release.
+          const versions = JSON.parse(execFileSync('npm', ['view', name, 'versions', '--json']))
+          const publish = !versions.includes(version)
+          appendFileSync(process.env.GITHUB_OUTPUT, `publish=${publish}\n`)
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+            `${name}@${version} ${publish ? 'is ready to publish' : 'is already published'}\n`)
+          NODE
+
+      - uses: actions/upload-artifact@v4
+        if: steps.version.outputs.publish == 'true'
+        with:
+          name: npm-package
+          path: '*.tgz'
+          if-no-files-found: error
+
+  publish:
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org/
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-package
+      - run: npm publish ./*.tgz --access public --provenance

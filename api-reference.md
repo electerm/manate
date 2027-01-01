@@ -47,7 +47,7 @@ redundant computations during intermediate steps.
 ### Example Usage
 
 ```typescript
-import { manage, runInAction } from "manate";
+import { manage, runInAction } from "@electerm/manate";
 
 const state = manage({ prop: 1 });
 
@@ -70,11 +70,10 @@ action<T extends (...args: any[]) => any>(fn: T): T;
 
 ### Description
 
-The `action` function is a higher-order function that wraps a given function
-(`fn`) to ensure that all its side effects, such as state changes, are batched
-and deferred until the function completes execution. It utilizes `runInAction`
-internally to ensure that any recomputations or updates triggered by the wrapped
-function occur at most once, after the function has finished running.
+`action` wraps a function and batches notifications for its synchronous writes.
+The writes take effect immediately. Nested actions share the outer batch, so
+observers check the final state once when the outer action finishes. Use
+`runInAction` when you also need the write log.
 
 This is particularly useful for managing state in reactive systems where
 multiple updates need to be grouped together efficiently.
@@ -95,7 +94,7 @@ multiple updates need to be grouped together efficiently.
 ### Example Usage
 
 ```typescript
-import { action, manage } from "manate";
+import { action, manage } from "@electerm/manate";
 
 const store = manage({ prop: 1 });
 
@@ -149,7 +148,7 @@ not cause any dependent functions to re-evaluate.
 ### **Example Usage**
 
 ```typescript
-import { ignore, manage } from "manate";
+import { ignore, manage } from "@electerm/manate";
 
 const state = manage({ prop: 1 });
 

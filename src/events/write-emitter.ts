@@ -1,29 +1,58 @@
 // deno-lint-ignore-file no-explicit-any
-import { WriteEvent, WriteLog } from "./types.js";
+import { Listener, singleWrite, Subscriptions } from "./subscriptions.js";
+import { keysChanged } from "./should-recompute.js";
+import { changedKeyCounts, IterationHistory, iterations } from "./iteration.js";
+import { ReadLog, WriteEvent, WriteLog } from "./types.js";
 
 class WriteEmitter {
-  private writeLogs = new Set<WriteLog>();
+  private writeLogs: (WriteLog | undefined)[] = [];
   private ignoreCounter = 0;
-  private listeners = new Set<(e: WriteLog) => void>();
+  private listeners = new Subscriptions();
 
   action<T extends (...args: any[]) => any>(fn: T): T {
-    const runInAction = this.runInAction.bind(this);
+    const { writeLogs, listeners } = this;
     return function (this: object, ...args: any[]) {
-      return runInAction(() => fn.apply(this, args))[0];
+      // Wrapped methods only return the result. Reuse an enclosing action,
+      // and allocate a log only if the outermost method actually writes.
+      if (writeLogs.length) return fn.apply(this, args);
+      writeLogs.push(undefined);
+      try {
+        return fn.apply(this, args);
+      } finally {
+        const log = writeLogs.pop();
+        if (log) listeners.notify(log);
+      }
     } as unknown as T;
   }
 
   runInAction<T>(f: () => T): [T, WriteLog] {
     const writeLog = new Map();
-    this.writeLogs.add(writeLog);
+    this.writeLogs.push(writeLog);
     try {
       return [f(), writeLog];
     } finally {
-      this.writeLogs.delete(writeLog);
-      if (this.writeLogs.size === 0 && writeLog.size > 0) {
-        this.listeners.forEach((listener) => listener(writeLog));
+      this.writeLogs.pop();
+      if (!this.writeLogs.length && writeLog.size) {
+        this.listeners.notify(writeLog);
       }
     }
+  }
+
+  get pendingWrites() {
+    // The outer log includes writes from every nested action.
+    return this.writeLogs[0];
+  }
+
+  recordKeyRead(target: object, reads: { keys?: boolean }) {
+    for (const log of this.writeLogs) {
+      const writes = log?.get(target);
+      if (!writes) continue;
+      let history = iterations.get(writes);
+      if (!history) iterations.set(writes, history = new IterationHistory());
+      const changed = !!reads.keys && keysChanged(writes, reads);
+      history.read(reads, changed);
+    }
+    reads.keys = true;
   }
 
   ignore<T>(f: () => T): T {
@@ -35,29 +64,48 @@ class WriteEmitter {
     }
   }
 
-  on(listener: (e: WriteLog) => void) {
-    this.listeners.add(listener);
+  on(listener: Listener) {
+    this.listeners.on(listener);
   }
 
-  off(listener: (e: WriteLog) => void) {
-    this.listeners.delete(listener);
+  observe(listener: () => void, reads: ReadLog) {
+    this.listeners.on(listener, reads);
+  }
+
+  onInvalidate(listener: Listener, reads: ReadLog) {
+    this.listeners.on(listener, reads, "invalidate");
+  }
+
+  update(listener: Listener, reads: ReadLog) {
+    this.listeners.update(listener, reads);
+  }
+
+  off(listener: Listener) {
+    this.listeners.off(listener);
   }
 
   emit(me: WriteEvent) {
     if (this.ignoreCounter > 0) {
       return;
     }
-    if (this.writeLogs.size === 0) {
-      this.listeners.forEach((listener) =>
-        listener(new Map([[me.target, new Map([[me.prop, me.value]])]]))
-      );
+    if (!this.writeLogs.length) {
+      if (this.listeners.size) this.listeners.notify(singleWrite(me), me);
     } else {
-      for (const writeLog of this.writeLogs.values()) {
-        if (!writeLog.has(me.target)) {
-          writeLog.set(me.target, new Map());
+      for (let i = 0; i < this.writeLogs.length; i++) {
+        const writeLog = this.writeLogs[i] ??= new Map();
+        let writeMap = writeLog.get(me.target);
+        if (!writeMap) writeLog.set(me.target, writeMap = new Map());
+        const previous = writeMap.get(me.prop) ?? 0;
+        const next = previous + me.value;
+        writeMap.set(me.prop, next);
+        if (me.value) {
+          const count = changedKeyCounts.get(writeMap);
+          if (count !== undefined) {
+            if (previous === 0) changedKeyCounts.set(writeMap, count + 1);
+            else if (next === 0) changedKeyCounts.set(writeMap, count - 1);
+          }
+          iterations.get(writeMap)?.change(me.prop, me.value);
         }
-        const writeMap = writeLog.get(me.target)!;
-        writeMap.set(me.prop, me.value + (writeMap.get(me.prop) ?? 0));
       }
     }
   }

@@ -1,6 +1,6 @@
 // deno-lint-ignore-file no-explicit-any
 import readEmitter from "./events/read-emitter.js";
-import writeEmitter, { runInAction } from "./events/write-emitter.js";
+import writeEmitter from "./events/write-emitter.js";
 import { mapGet, setGet } from "./map-and-set.js";
 
 const proxyMap = new WeakMap<object, object>();
@@ -23,13 +23,12 @@ const canManage = (obj: any) =>
   !excludeSet.has(obj);
 
 export const manage = <T extends object>(target: T, maxDepth = 10): T => {
-  if (maxDepth <= 0) {
+  if (maxDepth <= 0 || target === null || typeof target !== "object") {
     return target;
   }
   // return managed if it's already managed
-  if (proxyMap.has(target)) {
-    return proxyMap.get(target) as T;
-  }
+  const cached = proxyMap.get(target);
+  if (cached) return cached as T;
   // return target if it cannot be managed
   if (!canManage(target)) {
     return target;
@@ -44,7 +43,7 @@ export const manage = <T extends object>(target: T, maxDepth = 10): T => {
         return setGet(target, prop);
       }
       const r = Reflect.get(target, prop, receiver);
-      if (typeof r !== "function") {
+      if (readEmitter.capturing && typeof r !== "function") {
         readEmitter.emitGet({ target, prop, value: r });
       }
       return r;
@@ -66,10 +65,10 @@ export const manage = <T extends object>(target: T, maxDepth = 10): T => {
       descriptor: PropertyDescriptor,
     ): boolean => {
       const has = Reflect.has(target, prop);
-      const r = Reflect.defineProperty(target, prop, {
-        ...descriptor,
-        value: manage(descriptor.value, maxDepth - 1),
-      });
+      if ("value" in descriptor) {
+        descriptor.value = manage(descriptor.value, maxDepth - 1);
+      }
+      const r = Reflect.defineProperty(target, prop, descriptor);
       writeEmitter.emit({ target, prop, value: !has && r ? 1 : 0 });
       return r;
     },
@@ -83,39 +82,33 @@ export const manage = <T extends object>(target: T, maxDepth = 10): T => {
   proxyMap.set(target, managed);
   proxyMap.set(managed, managed);
 
-  // recursively manage all properties
-  for (const prop of Reflect.ownKeys(target)) {
-    const descriptor = Reflect.getOwnPropertyDescriptor(target, prop)!;
-    if (descriptor.value && canManage(descriptor.value)) {
-      Reflect.defineProperty(target, prop, {
-        ...descriptor,
-        value: manage(descriptor.value as T, maxDepth - 1),
-      });
-    }
-  }
-
-  // make all functions batched
-  const seen = new Set<PropertyKey>();
+  // Manage own data and batch methods in one pass without invoking getters.
+  let seen: Set<PropertyKey> | undefined;
   for (
     let current = target as object | null;
     current && current !== Object.prototype;
     current = Reflect.getPrototypeOf(current)
   ) {
     for (const key of Reflect.ownKeys(current)) {
-      if (seen.has(key)) continue; // prototype definition should not override instance definition
+      if (seen?.has(key)) continue; // instance methods take precedence
       const descriptor = Reflect.getOwnPropertyDescriptor(current, key)!;
-      if (typeof descriptor.value !== "function") continue;
-      Reflect.defineProperty(target, key, {
-        ...descriptor,
-        value: Object.defineProperty(
-          function (this: object, ...args: any[]) {
-            return runInAction(() => descriptor.value.apply(this, args))[0];
-          },
+      const value = descriptor.value;
+      if (typeof value === "function") {
+        descriptor.value = Object.defineProperty(
+          writeEmitter.action(value),
           "name",
-          { value: descriptor.value.name },
-        ),
-      });
-      seen.add(key);
+          {
+            value: value.name,
+          },
+        );
+        (seen ??= new Set()).add(key);
+      } else if (current === target && value && typeof value === "object") {
+        descriptor.value = manage(value, maxDepth - 1);
+        if (descriptor.value === value) continue;
+      } else {
+        continue;
+      }
+      Reflect.defineProperty(target, key, descriptor);
     }
   }
 

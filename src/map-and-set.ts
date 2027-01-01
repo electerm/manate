@@ -2,6 +2,17 @@
 import readEmitter from "./events/read-emitter.js";
 import writeEmitter from "./events/write-emitter.js";
 
+// Capture every removed key, but notify observers only after the collection
+// is empty. Otherwise a computed value can cache the pre-clear state.
+const clear = writeEmitter.action(
+  (target: Map<PropertyKey, unknown> | Set<PropertyKey>) => {
+    for (const key of target.keys()) {
+      writeEmitter.emit({ target, prop: key, value: -1 });
+    }
+    target.clear();
+  },
+);
+
 export const mapGet = <V>(target: Map<PropertyKey, V>, prop: PropertyKey) => {
   const r = Reflect.get(target, prop, target);
   if (typeof r === "function") {
@@ -43,12 +54,7 @@ export const mapGet = <V>(target: Map<PropertyKey, V>, prop: PropertyKey) => {
         };
       }
       case "clear": {
-        return () => {
-          for (const key of target.keys()) {
-            writeEmitter.emit({ target, prop: key, value: -1 });
-          }
-          target.clear();
-        };
+        return () => clear(target);
       }
       case "values":
       case "entries":
@@ -56,6 +62,7 @@ export const mapGet = <V>(target: Map<PropertyKey, V>, prop: PropertyKey) => {
       case "forEach": {
         return (...args: any[]) => {
           const r = Reflect.get(target, prop).apply(target, args);
+          if (!readEmitter.capturing) return r;
           readEmitter.emitKeys({ target });
           for (const key of target.keys()) {
             readEmitter.emitGet({
@@ -105,12 +112,7 @@ export const setGet = (target: Set<PropertyKey>, prop: PropertyKey) => {
         };
       }
       case "clear": {
-        return () => {
-          for (const key of target.keys()) {
-            writeEmitter.emit({ target, prop: key, value: -1 });
-          }
-          target.clear();
-        };
+        return () => clear(target);
       }
       case "keys":
       case "values":

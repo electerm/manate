@@ -5,6 +5,50 @@
 - `run` and `autoRun` only support sync methods. for async methods, make sure
   that the async part is irrelevant because it won't be monitored.
 
+## Publishing @electerm/manate
+
+Configure the package's npm trusted publisher for GitHub Actions with owner
+`electerm`, repository `manate`, and workflow filename `npm-publish.yml`.
+Leave the environment blank and allow direct publishing.
+
+Pull requests run the tests and build the package. A push to `main` publishes
+the tested tarball with public access and provenance if its version is missing
+from npm. Include `[skip npm]` in the commit message to skip that release.
+Run the workflow manually on `main` to retry after configuring npm.
+
+## Checking store performance
+
+Build with `yarn build`. Run `yarn bench <baseline> [candidate]` with paths to
+two different CommonJS builds. The candidate defaults to `dist/cjs`. For
+example, to compare with the published 2.0.3 package without changing the
+project's dependencies, run these commands from the repository root.
+
+```sh
+npm install --prefix node_modules/.cache/manate-bench --no-save --ignore-scripts manate@2.0.3
+yarn bench node_modules/.cache/manate-bench/node_modules/manate
+```
+
+The benchmark warms both builds, alternates their execution order and reports
+median microseconds per operation over nine samples. Each update case checks
+how many observers ran. The number after the slash is the number of observers
+unless the label specifies writes. The selector case times the check against
+an existing log. Only the creation case times store construction. No case
+includes React rendering or application I/O.
+
+## Subscription costs
+
+Manate indexes property reads and membership checks by target and key.
+Iteration subscribes to changes in the set of keys. An action collects the
+matching observers once, invalidates computed caches, then checks final
+values before running observers in subscription order. A cached computation
+passes its dependencies to its caller, including when the cache is already warm.
+
+Captures over 256 reads use direct log comparisons to bound index memory for
+operations such as serializing an entire store. Ordinary `writeEmitter.on(fn)`
+listeners still receive every write. Expect the largest gains when a change
+affects a small fraction of observers. Work done by each matching observer,
+including full-store serialization, still counts toward the update cost.
+
 ## No complex logic for `isTrigger`
 
 Most events will be triggered by `set-get` and `delete-get` pairs. In real apps,

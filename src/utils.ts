@@ -1,56 +1,11 @@
 // deno-lint-ignore-file no-explicit-any
-import { capture } from "./events/read-emitter.js";
+import readEmitter, { capture } from "./events/read-emitter.js";
+import { checkChanges, shouldRecompute } from "./events/should-recompute.js";
 import { ReadLog, WriteLog } from "./events/types.js";
 import writeEmitter, { ignore } from "./events/write-emitter.js";
 import { Wrapper } from "./wrappers.js";
 
-const getValue = (target: object, prop: PropertyKey) => {
-  if (target instanceof Map) {
-    return target.get(prop);
-  }
-  return Reflect.get(target, prop);
-};
-
-const hasValue = (target: object, prop: PropertyKey) => {
-  if (target instanceof Map || target instanceof Set) {
-    return target.has(prop);
-  }
-  return Reflect.has(target, prop);
-};
-
-export const shouldRecompute = (
-  writeLog: WriteLog,
-  readLog: ReadLog,
-): boolean => {
-  for (const [target, writeMap] of writeLog) {
-    if (readLog.has(target)) {
-      const readObj = readLog.get(target)!;
-      for (const prop of writeMap.keys()) {
-        if (
-          readObj.get &&
-          readObj.get.has(prop) &&
-          readObj.get.get(prop) !== getValue(target, prop)
-        ) {
-          return true;
-        }
-        if (
-          readObj.has &&
-          readObj.has.has(prop) &&
-          readObj.has.get(prop) !== hasValue(target, prop)
-        ) {
-          return true;
-        }
-      }
-      if (
-        "keys" in readObj &&
-        Array.from(writeMap.values()).some((i) => i !== 0)
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
-};
+export { shouldRecompute };
 
 export const run = <T>(
   fn: () => T,
@@ -61,22 +16,19 @@ export const run = <T>(
 };
 
 export const autoRun = <T>(fn: () => T, wrapper?: Wrapper) => {
-  let isTrigger: (event: WriteLog) => boolean;
-  let wrappedRun = () => {
-    [runner.r, isTrigger] = ignore(() => run(fn)); // ignore to avoid infinite loop
+  const rerun = () => {
+    const [r, reads] = ignore(() => capture(fn));
+    runner.r = r;
+    // A delayed wrapper may finish after stop(). Never subscribe it again.
+    writeEmitter.update(listener, reads);
   };
-  if (wrapper) {
-    wrappedRun = wrapper(wrappedRun);
-  }
-  const listener = (e: WriteLog): void => {
-    if (isTrigger(e)) {
-      wrappedRun();
-    }
-  };
+  const wrappedRun = wrapper ? wrapper(rerun) : rerun;
+  const listener = () => wrappedRun();
   const runner = {
     start: () => {
-      [runner.r, isTrigger] = run(fn);
-      writeEmitter.on(listener);
+      const [r, reads] = capture(fn);
+      runner.r = r;
+      writeEmitter.observe(listener, reads);
     },
     stop: () => {
       writeEmitter.off(listener);
@@ -87,20 +39,48 @@ export const autoRun = <T>(fn: () => T, wrapper?: Wrapper) => {
 };
 
 export const computed = <T extends () => any>(fn: T): T => {
-  const cache = new WeakMap<object, any>();
+  type Entry = { value: ReturnType<T>; reads: ReadLog };
+  const cache = new WeakMap<object, Entry>();
+  const batches = new WeakMap<WriteLog, WeakMap<object, Entry>>();
+  const evaluate = (receiver: object): Entry => {
+    const [value, reads] = capture(() => fn.apply(receiver));
+    return { value, reads };
+  };
   return function (this: object) {
-    if (cache.has(this)) {
-      return cache.get(this);
-    }
-    const [r, isTrigger] = run(() => fn.apply(this));
-    cache.set(this, r);
-    const listener = (writeLog: WriteLog) => {
-      if (isTrigger(writeLog)) {
-        writeEmitter.off(listener);
-        cache.delete(this);
+    let cached = cache.get(this);
+    if (cached) {
+      // Keep the original entry for a rollback. Nested actions share a
+      // second entry for as long as its own dependencies remain current.
+      const log = writeEmitter.pendingWrites;
+      if (log && checkChanges(log, cached.reads)) {
+        let batch = batches.get(log);
+        if (!batch) batches.set(log, batch = new WeakMap());
+        const current = batch.get(this);
+        if (!current || checkChanges(log, current.reads)) {
+          const result = evaluate(this);
+          batch.set(this, result);
+          return result.value;
+        }
+        cached = current;
       }
+      readEmitter.replay(cached.reads);
+      return cached.value;
+    }
+    const entry = evaluate(this);
+    cache.set(this, entry);
+    if (!entry.reads.size) return entry.value;
+    const listener = (log: WriteLog) => {
+      const current = batches.get(log)?.get(this);
+      if (current && !checkChanges(log, current.reads)) {
+        cache.set(this, current);
+        if (current.reads.size) writeEmitter.update(listener, current.reads);
+        else writeEmitter.off(listener);
+        return;
+      }
+      writeEmitter.off(listener);
+      cache.delete(this);
     };
-    writeEmitter.on(listener);
-    return r;
+    writeEmitter.onInvalidate(listener, entry.reads);
+    return entry.value;
   } as unknown as T;
 };
