@@ -27,7 +27,8 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && echo '{\"type\":\"module\"}' > dist/esm/package.json && echo '{\"type\":\"commonjs\"}' > dist/cjs/package.json",
+    "build": "tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/package-types.cjs",
+    "bench": "node bench/store.cjs",
     "prepublishOnly": "yarn build",
     "postpublish": "rm -rf dist",
     "lint": "deno fmt && deno lint --fix",

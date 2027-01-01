@@ -8,32 +8,26 @@ import {
 } from "react";
 
 import { auto as fAuto } from "./index.js";
-import { WriteLog } from "../events/types.js";
+import { capture } from "../events/read-emitter.js";
+import { ReadLog } from "../events/types.js";
 import writeEmitter from "../events/write-emitter.js";
-import { run } from "../utils.js";
 
 // code copied from https://github.com/tylerlong/manate/pull/8/files with minor modifications
 export class Component<P = {}, S = {}> extends ReactComponent<P, S> {
-  private isTrigger?: (writeLog: WriteLog) => boolean;
-
   constructor(props: P) {
     super(props);
+    let reads: ReadLog | undefined;
+    const listener = () => this.forceUpdate();
     const originalRender = this.render.bind(this);
     this.render = () => {
-      const [element, isTrigger] = run(() => {
-        return originalRender();
-      });
-      this.isTrigger = isTrigger;
+      const [element, nextReads] = capture(originalRender);
+      reads = nextReads;
+      writeEmitter.update(listener, reads);
       return element;
-    };
-    const listener = (writeLog: WriteLog) => {
-      if (this.isTrigger?.(writeLog)) {
-        this.forceUpdate();
-      }
     };
     const originalDidMount = this.componentDidMount?.bind(this);
     this.componentDidMount = () => {
-      writeEmitter.on(listener);
+      if (reads) writeEmitter.on(listener, reads);
       originalDidMount?.();
     };
     const originalWillUnmount = this.componentWillUnmount?.bind(this);

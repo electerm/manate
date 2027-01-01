@@ -56,6 +56,7 @@ export const mapGet = <V>(target: Map<PropertyKey, V>, prop: PropertyKey) => {
       case "forEach": {
         return (...args: any[]) => {
           const r = Reflect.get(target, prop).apply(target, args);
+          if (!readEmitter.capturing) return r;
           readEmitter.emitKeys({ target });
           for (const key of target.keys()) {
             readEmitter.emitGet({

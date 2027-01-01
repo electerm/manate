@@ -1,0 +1,204 @@
+import { expect, test, vi } from "vitest";
+
+import {
+  action,
+  autoRun,
+  capture,
+  computed,
+  ignore,
+  manage,
+  run,
+  runInAction,
+  writeEmitter,
+} from "../src/index.js";
+
+test("follows branches, including transitions into and out of whole-store reads", () => {
+  const store = manage({
+    all: false,
+    rows: Array.from({ length: 1000 }, () => ({ value: 0 })),
+  });
+  const read = vi.fn(() =>
+    store.all
+      ? store.rows.reduce((s, r) => s + r.value, 0)
+      : store.rows[0].value
+  );
+  const runner = autoRun(read);
+  runner.start();
+  store.rows[1].value++;
+  store.all = true;
+  store.rows[1].value++;
+  expect(runner.r).toBe(2);
+  store.all = false;
+  store.rows[1].value++;
+  store.rows[0].value++;
+  runner.stop();
+  expect(runner.r).toBe(1);
+  expect(read).toHaveBeenCalledTimes(5);
+});
+
+test("a batch matches multiple targets, key iteration, get and has only once", () => {
+  const key = {};
+  const sym = Symbol();
+  const map = manage(new Map<object, number | undefined>());
+  const state = manage({ [sym]: 1 });
+  const read = vi.fn(() => [map.get(key), map.has(key), map.size, state[sym]]);
+  const runner = autoRun(read);
+  runner.start();
+  runInAction(() => {
+    map.set(key, 1);
+    state[sym]++;
+    map.delete(key);
+    state[sym]--;
+  });
+  expect(read).toHaveBeenCalledTimes(1);
+  runInAction(() => {
+    map.set(key, undefined);
+    state[sym]++;
+  });
+  expect(runner.r).toEqual([undefined, true, 1, 2]);
+  map.set(key, 42);
+  runner.stop();
+  map.delete(key);
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+test("preserves order across buckets and skips a stopped listener during delivery", () => {
+  const store = manage({ a: 0, b: 0 });
+  const order: string[] = [];
+  const last = autoRun(() => order.push("last " + store.a));
+  const first = autoRun(() => {
+    order.push("first " + store.b);
+    if (store.b) last.stop();
+  });
+  const raw = () => order.push("raw");
+  first.start();
+  writeEmitter.on(raw);
+  last.start();
+  runInAction(() => {
+    store.a++;
+    store.b++;
+  });
+  writeEmitter.off(raw);
+  first.stop();
+  expect(order).toEqual(["first 0", "last 0", "first 1", "raw"]);
+});
+
+test("raw listeners can subscribe mid-write and get isolated direct logs", () => {
+  const store = manage({ value: 0 });
+  const added = vi.fn();
+  const first = (log: Map<object, unknown>) => {
+    log.clear();
+    writeEmitter.on(added);
+  };
+  writeEmitter.on(first);
+  store.value = 0;
+  store.value = 1;
+  writeEmitter.off(first);
+  writeEmitter.off(added);
+  expect(added).toHaveBeenCalledTimes(2);
+  expect(added.mock.calls[0][0].size).toBe(1);
+  expect(added.mock.calls[1][0].size).toBe(1);
+});
+
+test("delayed refresh after stop cannot revive a subscription", () => {
+  const store = manage({ value: 0 });
+  let flush: () => void;
+  let scheduled = 0;
+  const runner = autoRun(() => store.value, (fn) => () => {
+    scheduled++;
+    flush = () => fn();
+  });
+  runner.start();
+  store.value++;
+  runner.stop();
+  flush!();
+  store.value++;
+  expect(scheduled).toBe(1);
+  runner.start();
+  store.value++;
+  runner.stop();
+  expect(scheduled).toBe(2);
+});
+
+test("cached reads stay reactive across repeated invalidations and multiple observers", () => {
+  const store = manage({ count: 0 });
+  const compute = vi.fn(() => store.count * 2);
+  const twice = computed(compute).bind(store);
+  expect(twice()).toBe(0); // warm the cache before either observer subscribes
+  const first = autoRun(twice);
+  const second = autoRun(twice);
+  first.start();
+  second.start();
+  for (let i = 1; i <= 3; i++) {
+    store.count = i;
+    expect([first.r, second.r]).toEqual([2 * i, 2 * i]);
+  }
+  expect(compute).toHaveBeenCalledTimes(4);
+  first.stop();
+  second.stop();
+  store.count++;
+});
+
+test("computed values drop old dependencies when invalidated", () => {
+  const store = manage({ first: true, a: 0, b: 10 });
+  const compute = vi.fn(() => store.first ? store.a : store.b);
+  const value = computed(compute).bind(store);
+  expect(value()).toBe(0);
+  store.first = false;
+  expect(value()).toBe(10);
+  store.a++;
+  expect(value()).toBe(10);
+  expect(compute).toHaveBeenCalledTimes(2);
+  store.b++;
+  expect(value()).toBe(11);
+  store.b++;
+});
+
+test("nested explicit logs inside a method survive errors and ignored writes", () => {
+  const state = manage({ a: 0, b: 0 });
+  const raw = vi.fn();
+  const change = action(() => {
+    const [, inner] = runInAction(() => {
+      state.a++;
+      ignore(() => state.b++);
+    });
+    expect([...inner.values()]).toEqual([new Map([["a", 0]])]);
+    state.b++;
+    expect(raw).not.toHaveBeenCalled();
+    throw new Error("stop");
+  });
+  writeEmitter.on(raw);
+  expect(change).toThrow("stop");
+  state.a++;
+  writeEmitter.off(raw);
+  expect(raw).toHaveBeenCalledTimes(2);
+  expect([...raw.mock.calls[0][0].values()]).toEqual([
+    new Map([["a", 0], ["b", 0]]),
+  ]);
+});
+
+test("large write logs intersect small selectors including missing keys", () => {
+  const map = manage(new Map<number, number | undefined>());
+  const [, hasChanged] = run(() => map.has(500));
+  const [, valueChanged] = run(() => map.get(500));
+  const [, log] = runInAction(() => {
+    for (let i = 0; i < 1000; i++) map.set(i, undefined);
+    for (let i = 0; i < 100; i++) manage({ n: 0 }).n++;
+  });
+  expect(hasChanged(log)).toBe(true);
+  expect(valueChanged(log)).toBe(false);
+  map.set(500, 1);
+  expect(valueChanged(log)).toBe(true);
+});
+
+test("map iteration skips extra lookups outside capture and tracks nested reads", () => {
+  const raw = new Map([[1, "a"], [2, "b"]]);
+  const map = manage(raw);
+  const lookup = vi.spyOn(raw, "get");
+  expect([...map.values()]).toEqual(["a", "b"]);
+  expect(lookup).not.toHaveBeenCalled();
+  const [[, inner], outer] = capture(() => capture(() => [...map.values()]));
+  expect(outer).toEqual(inner);
+  expect(inner.get(raw)).toEqual({ keys: true, get: new Map(raw) });
+  lookup.mockRestore();
+});

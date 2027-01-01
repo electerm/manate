@@ -1,52 +1,61 @@
-// deno-lint-ignore-file no-explicit-any
 import { GetEvent, HasEvent, KeysEvent, ReadLog } from "./types.js";
 
+function readsFor(log: ReadLog, target: object) {
+  let reads = log.get(target);
+  if (!reads) log.set(target, reads = {});
+  return reads;
+}
+
 class ReadEmitter {
-  private readLogs = new Set<ReadLog>();
+  private readLogs: ReadLog[] = [];
+
+  get capturing() {
+    return this.readLogs.length > 0;
+  }
+
+  // A computed cache hit still depends on the reads that produced its value.
+  // Replay them into outer captures without sharing their mutable maps.
+  replay(reads: ReadLog) {
+    if (!this.capturing) return;
+    for (const [target, { get, has, keys }] of reads) {
+      if (keys) this.emitKeys({ target });
+      if (get) {
+        for (const [prop, value] of get) this.emitGet({ target, prop, value });
+      }
+      if (has) {
+        for (const [prop, value] of has) this.emitHas({ target, prop, value });
+      }
+    }
+  }
 
   capture<T>(f: () => T): [T, ReadLog] {
     const readLog = new Map();
-    this.readLogs.add(readLog);
+    this.readLogs.push(readLog);
     try {
       const r = f();
       return [r, readLog];
     } finally {
-      this.readLogs.delete(readLog);
+      this.readLogs.pop();
     }
   }
 
   emitGet(ge: GetEvent) {
-    for (const readLog of this.readLogs.values()) {
-      if (!readLog.has(ge.target)) {
-        readLog.set(ge.target, {});
-      }
-      const readObj = readLog.get(ge.target)!;
-      if (!readObj.get) {
-        readObj.get = new Map<any, any>();
-      }
-      readObj.get.set(ge.prop, ge.value);
+    for (const log of this.readLogs) {
+      const reads = readsFor(log, ge.target);
+      (reads.get ??= new Map()).set(ge.prop, ge.value);
     }
   }
 
   emitHas(he: HasEvent) {
-    for (const readLog of this.readLogs.values()) {
-      if (!readLog.has(he.target)) {
-        readLog.set(he.target, {});
-      }
-      const readObj = readLog.get(he.target)!;
-      if (!readObj.has) {
-        readObj.has = new Map<any, boolean>();
-      }
-      readObj.has.set(he.prop, he.value);
+    for (const log of this.readLogs) {
+      const reads = readsFor(log, he.target);
+      (reads.has ??= new Map()).set(he.prop, he.value);
     }
   }
 
   emitKeys(ke: KeysEvent) {
-    for (const readLog of this.readLogs.values()) {
-      if (!readLog.has(ke.target)) {
-        readLog.set(ke.target, {});
-      }
-      readLog.get(ke.target)!.keys = true;
+    for (const log of this.readLogs) {
+      readsFor(log, ke.target).keys = true;
     }
   }
 }
