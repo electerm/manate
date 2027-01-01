@@ -1,4 +1,8 @@
-# manate
+# @electerm/manate
+
+Electerm maintains this fork of [Manate](https://github.com/tylerlong/manate).
+Use the same package for your store and React components so they share one
+subscription registry.
 
 manate is a lightweight, intuitive state management library that keeps things
 simple. Pronounced like "many-it" and short for "manage state". manate lets you
@@ -9,7 +13,6 @@ handle state with ease across both frontend and backend.
 - Effortless to use: No complex syntax – your state is just a JavaScript object.
 - Zero dependencies: Clean and minimal, without any baggage.
 - Universal: Works seamlessly on both frontend and backend environments.
-- Lightweight: Around 500 lines of code. Simplicity without sacrificing power.
 - TypeScript-ready: First-class TypeScript support for robust, type-safe
   development.
 
@@ -26,7 +29,7 @@ Compared to version 1.x, the most important breaking change is the `autoRun`
 function.
 
 ```ts
-import { autoRun } from "manage";
+import { autoRun, manage } from "@electerm/manate";
 
 const store = manage({ a: 1 });
 
@@ -46,19 +49,19 @@ So you no longer need to pass the managed state as the first argument.
 ## Installation
 
 ```
-yarn add manate
+yarn add @electerm/manate
 ```
 
 or
 
 ```
-deno add npm:manate
+deno add npm:@electerm/manate
 ```
 
 ## Manage the state
 
 ```ts
-import { manage } from "manate";
+import { manage } from "@electerm/manate";
 
 class Store {
   count = 0;
@@ -75,7 +78,7 @@ You don't need to declare a class if you don't want to. You don't need to create
 a function if you don't want to.
 
 ```ts
-import { manage } from "manate";
+import { manage } from "@electerm/manate";
 
 const store = manage({ count: 0 });
 store.count += 1; // change data directly without a function
@@ -84,7 +87,7 @@ store.count += 1; // change data directly without a function
 ## React
 
 ```tsx
-import { auto } from "manate/react";
+import { auto } from "@electerm/manate/react";
 
 const App = auto((props: { store: Store }) => {
   const { store } = props;
@@ -118,7 +121,7 @@ In the sample above, we pass the `store` state as a React props. But it is not
 necessary. The following code works too:
 
 ```tsx
-import { auto } from "manate/react";
+import { auto } from "@electerm/manate/react";
 
 import store from "./store";
 
@@ -192,7 +195,7 @@ track its changes.
 You may `exclude` it from being tracked.
 
 ```ts
-import { exclude, manage } from "manate";
+import { exclude, manage } from "@electerm/manate";
 
 class B {
   public c = 1;
@@ -367,7 +370,7 @@ Since React function component is the future, we suggest you to use function
 component instead of class component.
 
 With above being said, if you still wants to use React class component with this
-library, you will need to import from `"manate/react/class-components"`.
+library, you will need to import from `"@electerm/manate/react/class-components"`.
 
 There are two options available:
 
@@ -379,7 +382,7 @@ There are two options available:
 If you prefer class inheritance:
 
 ```tsx
-import { Component } from "manate/react/class-components";
+import { Component } from "@electerm/manate/react/class-components";
 
 class MyComponent extends Component<{ store: Store }> {
   public render() {
@@ -399,7 +402,7 @@ class MyComponent extends Component<{ store: Store }> {
 If you prefer HOC:
 
 ```tsx
-import { auto } from "manate/react/class-components";
+import { auto } from "@electerm/manate/react/class-components";
 
 const MyComponent = auto(
   class extends React.Component<{ store: Store }> {
@@ -426,8 +429,9 @@ please refer to
 
 Recently I find that manate is very similar to mobx:
 
-- `import { manage } from 'manate'` is like `import { observable } from 'mobx`
-- `import { auto } from 'manate/react` is like
+- `import { manage } from '@electerm/manate'` is like
+  `import { observable } from 'mobx'`
+- `import { auto } from '@electerm/manate/react'` is like
   `import { observer } from 'mobx-react-lite'`
 
 If I could realize the similarity 3 years ago, I might just use mobx instead.

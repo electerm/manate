@@ -5,6 +5,17 @@
 - `run` and `autoRun` only support sync methods. for async methods, make sure
   that the async part is irrelevant because it won't be monitored.
 
+## Publishing @electerm/manate
+
+Configure the package's npm trusted publisher for GitHub Actions with owner
+`electerm`, repository `manate`, and workflow filename `npm-publish.yml`.
+Leave the environment blank and allow direct publishing.
+
+Pull requests run the tests and build the package. A push to `main` publishes
+the tested tarball with public access and provenance if its version is missing
+from npm. Include `[skip npm]` in the commit message to skip that release.
+Run the workflow manually on `main` to retry after configuring npm.
+
 ## Checking store performance
 
 Build with `yarn build`. Run `yarn bench <baseline> [candidate]` with paths to

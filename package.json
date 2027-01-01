@@ -1,7 +1,14 @@
 {
-  "name": "manate",
+  "name": "@electerm/manate",
   "version": "2.0.3",
-  "repository": "git@github.com:tylerlong/manate.git",
+  "description": "Electerm's fork of Manate for reactive state management in JavaScript and React",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/electerm/manate.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "license": "MIT",
   "types": "dist/esm/index.d.ts",
   "module": "dist/esm/index.js",
@@ -29,10 +36,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/package-types.cjs",
     "bench": "node bench/store.cjs",
-    "prepublishOnly": "yarn build",
-    "postpublish": "rm -rf dist",
+    "prepublishOnly": "npm run build",
     "lint": "deno fmt && deno lint --fix",
-    "test": "yarn vitest run"
+    "test": "vitest run"
   },
   "devDependencies": {
     "@testing-library/dom": "^10.4.1",

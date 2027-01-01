@@ -47,7 +47,7 @@ redundant computations during intermediate steps.
 ### Example Usage
 
 ```typescript
-import { manage, runInAction } from "manate";
+import { manage, runInAction } from "@electerm/manate";
 
 const state = manage({ prop: 1 });
 
@@ -95,7 +95,7 @@ multiple updates need to be grouped together efficiently.
 ### Example Usage
 
 ```typescript
-import { action, manage } from "manate";
+import { action, manage } from "@electerm/manate";
 
 const store = manage({ prop: 1 });
 
@@ -149,7 +149,7 @@ not cause any dependent functions to re-evaluate.
 ### **Example Usage**
 
 ```typescript
-import { ignore, manage } from "manate";
+import { ignore, manage } from "@electerm/manate";
 
 const state = manage({ prop: 1 });
 
