@@ -6,6 +6,14 @@ function readsFor(log: ReadLog, target: object) {
   return reads;
 }
 
+function mergeReads<K, V>(current: Map<K, V> | undefined, cached: Map<K, V>) {
+  if (!current) return new Map(cached);
+  for (const [prop, value] of cached) {
+    if (!current.has(prop)) current.set(prop, value);
+  }
+  return current;
+}
+
 class ReadEmitter {
   private readLogs: ReadLog[] = [];
 
@@ -14,16 +22,14 @@ class ReadEmitter {
   }
 
   // A computed cache hit still depends on the reads that produced its value.
-  // Replay them into outer captures without sharing their mutable maps.
+  // Fill gaps in each capture without replacing newer reads or sharing maps.
   replay(reads: ReadLog) {
-    if (!this.capturing) return;
-    for (const [target, { get, has, keys }] of reads) {
-      if (keys) this.emitKeys({ target });
-      if (get) {
-        for (const [prop, value] of get) this.emitGet({ target, prop, value });
-      }
-      if (has) {
-        for (const [prop, value] of has) this.emitHas({ target, prop, value });
+    for (const log of this.readLogs) {
+      for (const [target, { get, has, keys }] of reads) {
+        const current = readsFor(log, target);
+        if (keys) current.keys = true;
+        if (get) current.get = mergeReads(current.get, get);
+        if (has) current.has = mergeReads(current.has, has);
       }
     }
   }

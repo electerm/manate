@@ -1,5 +1,6 @@
 // deno-lint-ignore-file no-explicit-any
 import { Listener, singleWrite, Subscriptions } from "./subscriptions.js";
+import { shouldRecompute } from "./should-recompute.js";
 import { ReadLog, WriteEvent, WriteLog } from "./types.js";
 
 class WriteEmitter {
@@ -34,6 +35,12 @@ class WriteEmitter {
         this.listeners.notify(writeLog);
       }
     }
+  }
+
+  hasPendingChanges(reads: ReadLog) {
+    // The outer log includes writes from every nested action.
+    const pending = this.writeLogs[0];
+    return !!pending && shouldRecompute(pending, reads);
   }
 
   ignore<T>(f: () => T): T {

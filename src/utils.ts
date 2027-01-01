@@ -43,6 +43,9 @@ export const computed = <T extends () => any>(fn: T): T => {
   return function (this: object) {
     const cached = cache.get(this);
     if (cached) {
+      // Notifications wait for the outer action. Read its intermediate state
+      // without replacing the cache in case the action restores the old value.
+      if (writeEmitter.hasPendingChanges(cached.reads)) return fn.apply(this);
       readEmitter.replay(cached.reads);
       return cached.value;
     }

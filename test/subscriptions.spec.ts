@@ -139,6 +139,57 @@ test("cached reads stay reactive across repeated invalidations and multiple obse
   store.count++;
 });
 
+test.each([false, true])(
+  "mixed cached and direct reads during a batch (restore = %s)",
+  (restore) => {
+    const store = manage({ count: 0, selected: new Set<string>() });
+    const twice = computed(() => store.count * 2).bind(store);
+    const selected = computed(() => store.selected.has("a")).bind(store);
+    twice();
+    selected();
+    const count = autoRun(() => [store.count, twice()]);
+    const membership = autoRun(() => [store.selected.has("a"), selected()]);
+    runInAction(() => {
+      store.count = 1;
+      store.selected.add("a");
+      count.start();
+      membership.start();
+      if (restore) {
+        store.count = 0;
+        store.selected.delete("a");
+      }
+    });
+    count.stop();
+    membership.stop();
+    expect(count.r).toEqual(restore ? [0, 0] : [1, 2]);
+    expect(membership.r).toEqual(restore ? [false, false] : [true, true]);
+  },
+);
+
+test("cache hits preserve newer reads in each nested capture", () => {
+  const raw = { count: 0, selected: new Set<string>() };
+  const selected = raw.selected;
+  const store = manage(raw);
+  const cached = computed(() => [store.count, store.selected.has("a")]).bind(
+    store,
+  );
+  cached();
+  const [[, inner], outer] = capture(() => {
+    ignore(() => {
+      store.count = 1;
+      store.selected.add("a");
+    });
+    void store.count;
+    store.selected.has("a");
+    return capture(cached);
+  });
+  expect(outer.get(raw).get.get("count")).toBe(1);
+  expect(outer.get(selected).has.get("a")).toBe(true);
+  expect(inner.get(raw).get.get("count")).toBe(0);
+  expect(inner.get(selected).has.get("a")).toBe(false);
+  store.count++;
+});
+
 test("computed values drop old dependencies when invalidated", () => {
   const store = manage({ first: true, a: 0, b: 10 });
   const compute = vi.fn(() => store.first ? store.a : store.b);

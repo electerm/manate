@@ -264,7 +264,8 @@ state.
 
 ## run
 
-`run` is another utility method which powers `autoRun`.
+`run` captures a function's reads and returns a predicate you can use to check
+a write log yourself. Use `autoRun` to manage the subscription automatically.
 
 ```ts
 const [r, isTrigger] = run(() => {
