@@ -292,6 +292,28 @@ test("mid-action readers see reinsertion order and ignore later temporary keys",
   set.clear();
 });
 
+test.each([true, false])(
+  "key reads on both sides of a write stay reactive (restore = %s)",
+  (restore) => {
+    const set = manage(new Set(["x", "y"]));
+    let first = true;
+    const runner = autoRun(() => {
+      const before = [...set];
+      if (first) {
+        set.add("z");
+        first = false;
+      }
+      return [before, set.size];
+    });
+    runInAction(() => {
+      runner.start();
+      if (restore) set.delete("z");
+    });
+    runner.stop();
+    expect(runner.r).toEqual([[...set], set.size]);
+  },
+);
+
 test("cold computed size tracks each insertion during a long action", () => {
   const set = manage(new Set<number>());
   const size = computed(() => set.size).bind(set);
@@ -359,6 +381,24 @@ test("nested explicit logs inside a method survive errors and ignored writes", (
   expect([...raw.mock.calls[0][0].values()]).toEqual([
     new Map([["a", 0], ["b", 0]]),
   ]);
+});
+
+test("public predicates use the supplied log even after a mid-action capture", () => {
+  const raw = new Set<number>();
+  const set = manage(raw);
+  const [[, changed], log] = runInAction(() => {
+    set.add(1);
+    const result = run(() => set.size);
+    set.add(2);
+    return result;
+  });
+  expect(changed(log)).toBe(true);
+  log.get(raw).clear();
+  expect(changed(log)).toBe(false);
+  log.get(raw).set(1, 0);
+  expect(changed(log)).toBe(false);
+  log.get(raw).set(2, 1);
+  expect(changed(log)).toBe(true);
 });
 
 test("large write logs intersect small selectors including missing keys", () => {

@@ -28,10 +28,7 @@ class ReadEmitter {
     for (const log of this.readLogs) {
       for (const [target, { get, has, keys }] of reads) {
         const current = readsFor(log, target);
-        if (keys && !current.keys) {
-          current.keys = true;
-          writeEmitter.recordKeyRead(target, current);
-        }
+        if (keys) writeEmitter.recordKeyRead(target, current);
         if (get) current.get = mergeReads(current.get, get);
         if (has) current.has = mergeReads(current.has, has);
       }
@@ -65,9 +62,7 @@ class ReadEmitter {
 
   emitKeys(ke: KeysEvent) {
     for (const log of this.readLogs) {
-      const reads = readsFor(log, ke.target);
-      reads.keys = true;
-      writeEmitter.recordKeyRead(ke.target, reads);
+      writeEmitter.recordKeyRead(ke.target, readsFor(log, ke.target));
     }
   }
 }

@@ -3,7 +3,14 @@ import { ReadLog, WriteLog } from "./types.js";
 
 type Deltas = Map<unknown, number>;
 
-function keysChanged(
+function netKeysChanged(writes: Deltas) {
+  for (const delta of writes.values()) {
+    if (delta !== 0) return true;
+  }
+  return false;
+}
+
+export function keysChanged(
   writes: Deltas,
   reads: object,
   stableKeys?: WeakSet<Deltas>,
@@ -11,9 +18,7 @@ function keysChanged(
   const changed = iterations.get(writes)?.changedSinceRead(reads);
   if (changed !== undefined) return changed;
   if (stableKeys?.has(writes)) return false;
-  for (const delta of writes.values()) {
-    if (delta !== 0) return true;
-  }
+  if (netKeysChanged(writes)) return true;
   stableKeys?.add(writes);
   return false;
 }
@@ -31,6 +36,7 @@ const hasValue = (target: object, prop: PropertyKey) =>
 export const checkChanges = (
   writeLog: WriteLog,
   readLog: ReadLog,
+  checkKeys: typeof keysChanged = keysChanged,
   stableKeys?: WeakSet<Deltas>,
 ): boolean => {
   const targets = writeLog.size <= readLog.size ? writeLog : readLog;
@@ -39,7 +45,7 @@ export const checkChanges = (
     const writes = writeLog.get(target);
     if (!reads || !writes) continue;
 
-    if (reads.keys && keysChanged(writes, reads, stableKeys)) return true;
+    if (reads.keys && checkKeys(writes, reads, stableKeys)) return true;
     const { get, has } = reads;
     if ((get?.size ?? 0) + (has?.size ?? 0) < writes.size) {
       if (get) {
@@ -66,5 +72,7 @@ export const checkChanges = (
   return false;
 };
 
+// Callers can edit or construct logs. Only the supplied deltas are
+// authoritative outside the emitter's own action and dispatch lifecycle.
 export const shouldRecompute = (writeLog: WriteLog, readLog: ReadLog) =>
-  checkChanges(writeLog, readLog);
+  checkChanges(writeLog, readLog, netKeysChanged);

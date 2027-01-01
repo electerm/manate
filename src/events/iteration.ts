@@ -11,9 +11,15 @@ export class IterationHistory {
   private balance = 0;
   private additions = new Map<unknown, number>();
   private snapshots: Snapshot[] = [];
-  private readers = new WeakMap<object, Snapshot>();
+  private readers = new WeakMap<object, Snapshot | "changed">();
 
-  read(reads: object) {
+  read(reads: object, changed: boolean) {
+    // A capture that observed two different collections cannot be current
+    // for both, even if the action later restores the first collection.
+    if (changed) {
+      this.readers.set(reads, "changed");
+      return;
+    }
     let snapshot = this.snapshots.at(-1);
     if (snapshot?.revision !== this.revision) {
       snapshot = {
@@ -47,6 +53,7 @@ export class IterationHistory {
   changedSinceRead(reads: object) {
     const snapshot = this.readers.get(reads);
     if (!snapshot) return undefined;
+    if (snapshot === "changed") return true;
     return snapshot.removed || snapshot.balance !== this.balance;
   }
 }

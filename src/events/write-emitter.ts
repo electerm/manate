@@ -1,6 +1,6 @@
 // deno-lint-ignore-file no-explicit-any
 import { Listener, singleWrite, Subscriptions } from "./subscriptions.js";
-import { checkChanges } from "./should-recompute.js";
+import { checkChanges, keysChanged } from "./should-recompute.js";
 import { IterationHistory, iterations } from "./iteration.js";
 import { ReadLog, WriteEvent, WriteLog } from "./types.js";
 
@@ -44,17 +44,21 @@ class WriteEmitter {
   hasPendingChanges(reads: ReadLog) {
     // The outer log includes writes from every nested action.
     const pending = this.writeLogs[0];
-    return !!pending && checkChanges(pending, reads, this.stableKeys);
+    return !!pending &&
+      checkChanges(pending, reads, keysChanged, this.stableKeys);
   }
 
-  recordKeyRead(target: object, reads: object) {
+  recordKeyRead(target: object, reads: { keys?: boolean }) {
     for (const log of this.writeLogs) {
       const writes = log?.get(target);
       if (!writes) continue;
       let history = iterations.get(writes);
       if (!history) iterations.set(writes, history = new IterationHistory());
-      history.read(reads);
+      const changed = !!reads.keys &&
+        keysChanged(writes, reads, this.stableKeys);
+      history.read(reads, changed);
     }
+    reads.keys = true;
   }
 
   ignore<T>(f: () => T): T {

@@ -1,4 +1,4 @@
-import { shouldRecompute } from "./should-recompute.js";
+import { checkChanges } from "./should-recompute.js";
 import { iterations } from "./iteration.js";
 import { ReadLog, WriteEvent, WriteLog } from "./types.js";
 
@@ -172,7 +172,7 @@ export class Subscriptions {
       const { listener, reads } = sub;
       if (this.active.get(listener) !== sub) continue;
       if (reads) {
-        if (shouldRecompute(log, reads)) listener(log);
+        if (checkChanges(log, reads)) listener(log);
       } else {
         // Public direct-write listeners have always received independent logs.
         listener(direct ? singleWrite(direct) : log);
