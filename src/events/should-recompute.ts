@@ -1,37 +1,21 @@
+import { iterations } from "./iteration.js";
 import { ReadLog, WriteLog } from "./types.js";
 
-// Mid-action iteration needs the changes since that read. Record positions
-// instead of copying all previous writes on every size or keys access.
 type Deltas = Map<unknown, number>;
-export const keyJournals = new WeakMap<Deltas, {
-  positions: WeakMap<object, number>;
-  changes: [unknown, number][];
-}>();
 
 function keysChanged(
   writes: Deltas,
   reads: object,
   stableKeys?: WeakSet<Deltas>,
 ) {
-  const journal = keyJournals.get(writes);
-  const start = journal?.positions.get(reads);
-  if (!journal || start === undefined) {
-    if (stableKeys?.has(writes)) return false;
-    for (const delta of writes.values()) {
-      if (delta !== 0) return true;
-    }
-    stableKeys?.add(writes);
-    return false;
+  const changed = iterations.get(writes)?.changedSinceRead(reads);
+  if (changed !== undefined) return changed;
+  if (stableKeys?.has(writes)) return false;
+  for (const delta of writes.values()) {
+    if (delta !== 0) return true;
   }
-  if (start === journal.changes.length) return false;
-  const net: Deltas = new Map();
-  for (let i = start; i < journal.changes.length; i++) {
-    const [key, delta] = journal.changes[i];
-    const value = (net.get(key) ?? 0) + delta;
-    if (value) net.set(key, value);
-    else net.delete(key);
-  }
-  return net.size > 0;
+  stableKeys?.add(writes);
+  return false;
 }
 
 const getValue = (target: object, prop: PropertyKey) =>

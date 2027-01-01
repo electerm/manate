@@ -258,6 +258,55 @@ test.each(["Map", "Set"])(
   },
 );
 
+test("mid-action readers see reinsertion order and ignore later temporary keys", () => {
+  const set = manage(new Set(["a"]));
+  const map = manage(new Map([["a", 1]]));
+  const object = manage<Record<string, number>>({ a: 1 });
+  const cached = computed(() => [...set]).bind(set);
+  const read = vi.fn(() => [[...set], [...map.keys()], Object.keys(object)]);
+  const early = autoRun(read);
+  const late = autoRun(read);
+  runInAction(() => {
+    set.add("b");
+    map.set("b", 2);
+    object.b = 2;
+    expect(cached()).toEqual(["a", "b"]);
+    early.start();
+    set.delete("a");
+    map.delete("a");
+    delete object.a;
+    set.add("a");
+    map.set("a", 1);
+    object.a = 1;
+    late.start();
+    set.add("c");
+    set.delete("c");
+  });
+  const order = ["b", "a"];
+  expect(cached()).toEqual(order);
+  expect(early.r).toEqual([order, order, order]);
+  expect(late.r).toEqual(early.r);
+  expect(read).toHaveBeenCalledTimes(3);
+  early.stop();
+  late.stop();
+  set.clear();
+});
+
+test("cold computed size tracks each insertion during a long action", () => {
+  const set = manage(new Set<number>());
+  const size = computed(() => set.size).bind(set);
+  let total = 0;
+  runInAction(() => {
+    for (let i = 0; i < 8000; i++) {
+      set.add(i);
+      total += size();
+    }
+  });
+  expect(total).toBe(8000 * 8001 / 2);
+  expect(size()).toBe(8000);
+  set.clear();
+});
+
 test("a structural write invalidates a cached size check after value-only updates", () => {
   const map = manage(new Map([[1, true]]));
   const size = computed(() => map.size).bind(map);

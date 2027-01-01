@@ -1,6 +1,7 @@
 // deno-lint-ignore-file no-explicit-any
 import { Listener, singleWrite, Subscriptions } from "./subscriptions.js";
-import { checkChanges, keyJournals } from "./should-recompute.js";
+import { checkChanges } from "./should-recompute.js";
+import { IterationHistory, iterations } from "./iteration.js";
 import { ReadLog, WriteEvent, WriteLog } from "./types.js";
 
 class WriteEmitter {
@@ -50,12 +51,9 @@ class WriteEmitter {
     for (const log of this.writeLogs) {
       const writes = log?.get(target);
       if (!writes) continue;
-      let journal = keyJournals.get(writes);
-      if (!journal) {
-        journal = { positions: new WeakMap(), changes: [] };
-        keyJournals.set(writes, journal);
-      }
-      journal.positions.set(reads, journal.changes.length);
+      let history = iterations.get(writes);
+      if (!history) iterations.set(writes, history = new IterationHistory());
+      history.read(reads);
     }
   }
 
@@ -102,7 +100,7 @@ class WriteEmitter {
         writeMap.set(me.prop, me.value + (writeMap.get(me.prop) ?? 0));
         if (me.value) {
           this.stableKeys.delete(writeMap);
-          keyJournals.get(writeMap)?.changes.push([me.prop, me.value]);
+          iterations.get(writeMap)?.change(me.prop, me.value);
         }
       }
     }
