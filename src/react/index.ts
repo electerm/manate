@@ -17,7 +17,7 @@ export const auto = <P = {}>(Component: FunctionComponent<P>) => {
     // Keep the subscription across renders. Only a committed render can
     // replace its dependencies, and only unmount needs to detach it.
     useEffect(() => {
-      writeEmitter.on(listener, reads);
+      writeEmitter.observe(listener, reads);
     }, [listener, reads]);
     useEffect(() => () => writeEmitter.off(listener), [listener]);
     return r;

@@ -27,7 +27,7 @@ export class Component<P = {}, S = {}> extends ReactComponent<P, S> {
     };
     const originalDidMount = this.componentDidMount?.bind(this);
     this.componentDidMount = () => {
-      if (reads) writeEmitter.on(listener, reads);
+      if (reads) writeEmitter.observe(listener, reads);
       originalDidMount?.();
     };
     const originalWillUnmount = this.componentWillUnmount?.bind(this);

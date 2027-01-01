@@ -1,6 +1,6 @@
 // deno-lint-ignore-file no-explicit-any
 import { Listener, singleWrite, Subscriptions } from "./subscriptions.js";
-import { shouldRecompute } from "./should-recompute.js";
+import { keyBaselines, shouldRecompute } from "./should-recompute.js";
 import { ReadLog, WriteEvent, WriteLog } from "./types.js";
 
 class WriteEmitter {
@@ -43,6 +43,16 @@ class WriteEmitter {
     return !!pending && shouldRecompute(pending, reads);
   }
 
+  recordKeyRead(target: object, reads: object) {
+    for (const log of this.writeLogs) {
+      const writes = log?.get(target);
+      if (!writes) continue;
+      let baselines = keyBaselines.get(writes);
+      if (!baselines) keyBaselines.set(writes, baselines = new WeakMap());
+      baselines.set(reads, new Map(writes));
+    }
+  }
+
   ignore<T>(f: () => T): T {
     this.ignoreCounter++;
     try {
@@ -52,7 +62,11 @@ class WriteEmitter {
     }
   }
 
-  on(listener: Listener, reads?: ReadLog) {
+  on(listener: Listener) {
+    this.listeners.on(listener);
+  }
+
+  observe(listener: () => void, reads: ReadLog) {
     this.listeners.on(listener, reads);
   }
 

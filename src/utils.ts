@@ -28,7 +28,7 @@ export const autoRun = <T>(fn: () => T, wrapper?: Wrapper) => {
     start: () => {
       const [r, reads] = capture(fn);
       runner.r = r;
-      writeEmitter.on(listener, reads);
+      writeEmitter.observe(listener, reads);
     },
     stop: () => {
       writeEmitter.off(listener);

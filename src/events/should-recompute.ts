@@ -1,5 +1,10 @@
 import { ReadLog, WriteLog } from "./types.js";
 
+// Only an iteration read made after writes in the same action needs a
+// baseline. Keep it scoped to that write map, outside the public log shape.
+type Deltas = Map<unknown, number>;
+export const keyBaselines = new WeakMap<Deltas, WeakMap<object, Deltas>>();
+
 const getValue = (target: object, prop: PropertyKey) =>
   target instanceof Map ? target.get(prop) : Reflect.get(target, prop);
 
@@ -21,8 +26,9 @@ export const shouldRecompute = (
     if (!reads || !writes) continue;
 
     if (reads.keys) {
-      for (const delta of writes.values()) {
-        if (delta !== 0) return true;
+      const baseline = keyBaselines.get(writes)?.get(reads);
+      for (const [key, delta] of writes) {
+        if (delta !== (baseline?.get(key) ?? 0)) return true;
       }
     }
     const { get, has } = reads;

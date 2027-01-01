@@ -83,6 +83,18 @@ test("preserves order across buckets and skips a stopped listener during deliver
   expect(order).toEqual(["first 0", "last 0", "first 1", "raw"]);
 });
 
+test("writeEmitter.on ignores extra arguments supplied by forEach", () => {
+  const listeners = [vi.fn(), vi.fn()];
+  const store = manage({ n: 0 });
+  try {
+    listeners.forEach(writeEmitter.on, writeEmitter);
+    store.n++;
+    for (const listener of listeners) expect(listener).toHaveBeenCalledOnce();
+  } finally {
+    listeners.forEach(writeEmitter.off, writeEmitter);
+  }
+});
+
 test("raw listeners can subscribe mid-write and get isolated direct logs", () => {
   const store = manage({ value: 0 });
   const added = vi.fn();
@@ -188,6 +200,42 @@ test("cache hits preserve newer reads in each nested capture", () => {
   expect(inner.get(raw).get.get("count")).toBe(0);
   expect(inner.get(selected).has.get("a")).toBe(false);
   store.count++;
+});
+
+test("iteration tracks changes since a mid-action read, including restored keys", () => {
+  const set = manage(new Set<number>());
+  const map = manage(new Map<number, number>());
+  const object = manage<Record<string, number>>({});
+  const count = computed(() => set.size).bind(set);
+  const empty = computed(() => count() === 0).bind(set);
+  const before = vi.fn(() => count());
+  const existing = autoRun(before);
+  const size = autoRun(count);
+  const mapSize = autoRun(() => map.size);
+  const keys = autoRun(() => Object.keys(object));
+  existing.start();
+  runInAction(() => {
+    set.add(1);
+    map.set(1, 1);
+    object.a = 1;
+    runInAction(() => {
+      expect(empty()).toBe(false);
+      size.start();
+      mapSize.start();
+      keys.start();
+      expect(size.r).toBe(1);
+      set.delete(1);
+      map.delete(1);
+      delete object.a;
+    });
+  });
+  expect(before).toHaveBeenCalledOnce();
+  expect(empty()).toBe(true);
+  expect(size.r).toBe(0);
+  expect(mapSize.r).toBe(0);
+  expect(keys.r).toEqual([]);
+  for (const runner of [existing, size, mapSize, keys]) runner.stop();
+  set.add(1);
 });
 
 test("computed values drop old dependencies when invalidated", () => {
